@@ -2,6 +2,7 @@ import os
 import uuid
 import base64
 import io
+import tempfile
 from flask import Flask, request, jsonify, render_template, send_file
 
 # 1. Import analyzer functions
@@ -9,11 +10,19 @@ from analyzer.metadata import extract_metadata
 from analyzer.steganography import detect_steganography
 from analyzer.report import generate_report
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BASE_DIR, 'templates'),
+    static_folder=os.path.join(BASE_DIR, 'static')
+)
 
-# 2. Automatically create the "uploads/" folder on startup if it doesn't exist
-UPLOAD_FOLDER = os.path.abspath('uploads')
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+# 2. Automatically create the uploads folder in temporary storage for serverless support
+if os.name == 'nt':
+    UPLOAD_FOLDER = os.path.join(tempfile.gettempdir(), 'uploads')
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+else:
+    UPLOAD_FOLDER = '/tmp'
 
 # ROUTE 1: GET /
 @app.route('/', methods=['GET'])
@@ -30,7 +39,8 @@ def analyze():
     if file.filename == '':
         return jsonify({"error": "No file uploaded"}), 400
 
-    if file:
+    filepath = None
+    try:
         # Save the file to the uploads/ folder with a unique name
         _, ext = os.path.splitext(file.filename)
         unique_filename = f"{uuid.uuid4()}{ext}"
@@ -52,6 +62,13 @@ def analyze():
             "steganography": stego_results,
             "report": report_base64
         })
+    finally:
+        # Clean up temporary uploaded file after analysis
+        if filepath and os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except Exception:
+                pass
 
 # ROUTE 3: GET /download/<path:filename>
 @app.route('/download/<path:filename>', methods=['GET'])
